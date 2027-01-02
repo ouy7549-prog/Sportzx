@@ -3,7 +3,7 @@ name: AA-Sportzx
 on:
   workflow_dispatch:
   schedule:
-    - cron: "*/30 * * * *"  # Every 30 minutes (UTC = also every 30 min SGT)
+    - cron: "*/20 * * * *"  # Every 20 minutes
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -11,9 +11,14 @@ env:
 permissions:
   contents: write
 
+concurrency:
+  group: sportzx-playlist
+  cancel-in-progress: false
+
 jobs:
   scrape:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -27,17 +32,37 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests pycryptodome
+          pip install -r requirements.txt
+
+      - name: Run tests
+        run: |
+          python -m unittest discover -s tests -v
 
       - name: Run Sportzx Scraper
         run: |
           python Sportzx.py
+
+      - name: Check playlist size
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          entries = sum(
+              1
+              for line in Path("Sportzx.m3u8").read_text(encoding="utf-8").splitlines()
+              if line.startswith("#EXTINF")
+          )
+          print(f"Playlist entries: {entries}")
+          if entries < 10:
+              raise SystemExit("Playlist has fewer than 10 entries")
+          if not Path("epg.xml").is_file():
+              raise SystemExit("EPG file was not created")
+          PY
 
       - name: Commit and push updated M3U8 file
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
 
-          git add Sportzx.m3u8
+          git add Sportzx.m3u8 epg.xml
           git diff --cached --quiet || git commit -m "Aggiornato file M3U8 con nuovi flussi"
           git push
